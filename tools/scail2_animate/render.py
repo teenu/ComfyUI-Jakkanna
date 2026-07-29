@@ -24,9 +24,10 @@ FACE_ID_BITS = 20
 def project(vertices: np.ndarray, cam_t: np.ndarray, focal: float,
             width: int, height: int,
             principal: tuple[float, float] | None = None,
-            roll_degrees: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+            roll_degrees: float = 0.0, yaw_degrees: float = 0.0,
+            yaw_pivot: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """World-space metres -> (pixels, depth). Mirrors SAM 3D Body's viewer."""
-    verts = camera_space(vertices, cam_t, roll_degrees)
+    verts = camera_space(vertices, cam_t, roll_degrees, yaw_degrees, yaw_pivot)
     cx, cy = principal if principal is not None else (width * 0.5, height * 0.5)
     z = np.maximum(verts[:, 2], 1e-4)
     u = verts[:, 0] * focal / z + cx
@@ -34,11 +35,45 @@ def project(vertices: np.ndarray, cam_t: np.ndarray, focal: float,
     return np.stack([u, v], axis=1), verts[:, 2]
 
 
-def camera_space(vertices: np.ndarray, cam_t: np.ndarray,
-                 roll_degrees: float = 0.0) -> np.ndarray:
+def yaw_pivot_of(vertices: np.ndarray) -> np.ndarray:
+    """Pivot for `camera_space`'s yaw, in the axis-flipped space it rotates in.
+
+    Take this from one frame -- normally frame zero -- and reuse it for every
+    frame of a clip. A pivot recomputed per frame follows the body, which turns
+    the yaw into a camera that tracks the subject and cancels root travel.
+    """
     verts = np.asarray(vertices, dtype=np.float64).copy()
     verts[:, 1] *= -1.0
     verts[:, 2] *= -1.0
+    return verts.mean(axis=0)
+
+
+def camera_space(vertices: np.ndarray, cam_t: np.ndarray,
+                 roll_degrees: float = 0.0, yaw_degrees: float = 0.0,
+                 yaw_pivot: np.ndarray | None = None) -> np.ndarray:
+    """World-space metres -> camera space.
+
+    `roll_degrees` turns the image plane; it shows the same side of the body.
+    `yaw_degrees` orbits the viewpoint about the body's vertical axis through
+    `yaw_pivot`, which is what actually changes which side is facing camera.
+    """
+    verts = np.asarray(vertices, dtype=np.float64).copy()
+    verts[:, 1] *= -1.0
+    verts[:, 2] *= -1.0
+    if yaw_degrees:
+        if yaw_pivot is None:
+            raise ValueError(
+                "camera_space needs an explicit yaw_pivot: see yaw_pivot_of, and hold "
+                "one pivot across every frame of a clip"
+            )
+        pivot = np.asarray(yaw_pivot, dtype=np.float64).reshape(3)
+        angle = np.deg2rad(yaw_degrees)
+        cos, sin = np.cos(angle), np.sin(angle)
+        # Vertical is Y once the axes are flipped, so the orbit lives in XZ.
+        x = verts[:, 0] - pivot[0]
+        z = verts[:, 2] - pivot[2]
+        verts[:, 0] = x * cos + z * sin + pivot[0]
+        verts[:, 2] = -x * sin + z * cos + pivot[2]
     verts += np.asarray(cam_t, dtype=np.float64).reshape(1, 3)
     if roll_degrees:
         angle = np.deg2rad(roll_degrees)
