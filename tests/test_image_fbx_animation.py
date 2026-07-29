@@ -713,6 +713,61 @@ class PreparationProgressTests(unittest.TestCase):
         self.assertIsNone(sink.get_nowait())
 
 
+class CameraYawTests(unittest.TestCase):
+    """Yaw must be a real change of viewpoint, unlike the in-plane roll."""
+
+    CAM_T = np.array([0.1, -0.2, 4.0])
+
+    def setUp(self):
+        from render import camera_space, yaw_pivot_of
+        self.camera_space = camera_space
+        self.verts = np.random.default_rng(0).normal(size=(400, 3)) * 0.3
+        self.pivot = yaw_pivot_of(self.verts)
+        self.base = camera_space(self.verts, self.CAM_T)
+
+    def _rotated(self, degrees):
+        """Independent implementation: flip, rotate about vertical, translate."""
+        w = self.verts.astype(np.float64).copy()
+        w[:, 1] *= -1.0
+        w[:, 2] *= -1.0
+        t = np.deg2rad(degrees)
+        c, s = np.cos(t), np.sin(t)
+        rotation = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+        return (w - self.pivot) @ rotation.T + self.pivot + self.CAM_T
+
+    def test_matches_a_rotation_about_the_vertical_axis(self):
+        for degrees in (15.0, 45.0, 90.0, 180.0):
+            got = self.camera_space(self.verts, self.CAM_T, 0.0, degrees, self.pivot)
+            self.assertTrue(np.allclose(got, self._rotated(degrees)), degrees)
+
+    def test_zero_and_full_turn_leave_the_camera_alone(self):
+        for degrees in (0.0, 360.0):
+            got = self.camera_space(self.verts, self.CAM_T, 0.0, degrees, self.pivot)
+            self.assertTrue(np.allclose(got, self.base), degrees)
+
+    def test_yaw_moves_the_viewpoint_where_roll_only_turns_the_frame(self):
+        # Roll spins the image plane, so every vertex keeps its distance from
+        # the camera. Yaw is only a new angle if that distance changes.
+        rolled = self.camera_space(self.verts, self.CAM_T, 10.0)
+        self.assertTrue(np.allclose(rolled[:, 2], self.base[:, 2]))
+        yawed = self.camera_space(self.verts, self.CAM_T, 0.0, 45.0, self.pivot)
+        self.assertFalse(np.allclose(yawed[:, 2], self.base[:, 2]))
+
+    def test_yaw_is_rigid_and_keeps_the_body_upright(self):
+        yawed = self.camera_space(self.verts, self.CAM_T, 0.0, 45.0, self.pivot)
+        first = np.linalg.norm(self.base[:60, None] - self.base[None, :60], axis=2)
+        second = np.linalg.norm(yawed[:60, None] - yawed[None, :60], axis=2)
+        self.assertTrue(np.allclose(first, second))
+        self.assertTrue(np.allclose(yawed[:, 1], self.base[:, 1]))
+
+    def test_a_yaw_without_a_pivot_is_refused(self):
+        # A per-frame pivot follows the body and cancels root travel, so the
+        # caller has to name the one it means.
+        with self.assertRaises(ValueError) as caught:
+            self.camera_space(self.verts, self.CAM_T, 0.0, 45.0, None)
+        self.assertIn("yaw_pivot", str(caught.exception))
+
+
 class EaseCurveTests(unittest.TestCase):
     """The photo-to-clip blend must start and stop without a visible pop."""
 

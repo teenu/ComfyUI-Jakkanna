@@ -31,7 +31,7 @@ from jakkanna_pack.camera_presets import (
 )
 from fbx import FbxClip
 from mhr_rig import MhrRig
-from render import Rasteriser, camera_space, project
+from render import Rasteriser, camera_space, project, yaw_pivot_of
 from retarget import Retargeter
 
 # SCAIL-2's palette: identity 0 is blue. Animation mode wants a black background.
@@ -69,6 +69,14 @@ def parse_args() -> argparse.Namespace:
                         help="frames spent easing out of the photograph's pose into the clip; "
                              "0 starts on the clip's own pose")
     parser.add_argument("--root-motion", choices=("preserve", "in_place", "auto"), default="preserve")
+    parser.add_argument("--camera-yaw", type=float, default=0.0,
+                        help="degrees to orbit the viewpoint about the body's vertical axis; "
+                             "0 keeps the reference photograph's own angle, which is the only "
+                             "angle frame-zero registration can be checked against")
+    parser.add_argument("--lock-camera",
+                        help="reuse an exact camera as 'focal,cx,cy' instead of fitting one to "
+                             "this clip's rays; required to compare two yaws, whose bodies "
+                             "otherwise occupy the canvas differently and get different framing")
     parser.add_argument("--jakkanna-version")
     parser.add_argument("--jakkanna-release-identity")
     return parser.parse_args()
@@ -268,6 +276,18 @@ def main() -> None:
         f"mapped to {(args.frames - 1) / args.fps:.3f}s"
     )
 
+    # One pivot for the whole clip, taken from the frame the body is registered
+    # on. Recomputing it per frame would orbit around wherever the body had
+    # travelled to, which silently cancels root motion.
+    yaw_pivot = None
+    if args.camera_yaw:
+        frame0 = rig.vertices(
+            retargeter.joint_params_at(times[0], reference_time=args.start,
+                                       follow_root=False, blend=0.0),
+            fit,
+        )
+        yaw_pivot = yaw_pivot_of(frame0)
+
     def pose_frames(follow_root):
         posed_frames = []
         frame_rays = []
@@ -279,7 +299,7 @@ def main() -> None:
             )
             verts = rig.vertices(params, fit)
             posed_frames.append(verts)
-            cam = camera_space(verts, fit.cam_t, roll_degrees)
+            cam = camera_space(verts, fit.cam_t, roll_degrees, args.camera_yaw, yaw_pivot)
             frame_rays.append(cam[:, :2] / np.maximum(cam[:, 2:3], 1e-4))
         return posed_frames, frame_rays
 
@@ -304,7 +324,17 @@ def main() -> None:
                 f"focal={preserved_focal:.2f}, below the safe framing floor {safe_focal:.2f}"
             )
 
-    if args.framing == "full_body":
+    if args.lock_camera:
+        try:
+            locked = [float(part) for part in args.lock_camera.split(",")]
+            focal, principal = locked[0], (locked[1], locked[2])
+        except (ValueError, IndexError) as error:
+            raise ValueError(
+                f"--lock-camera wants 'focal,cx,cy', got {args.lock_camera!r}"
+            ) from error
+        print(f"[driver] camera locked: focal={focal:.6f} "
+              f"principal=({principal[0]:.6f}, {principal[1]:.6f})")
+    elif args.framing == "full_body":
         focal, principal = fit_preset_camera(
             rays, args.width, args.height, camera_margin, vertical_fraction
         )
@@ -324,10 +354,12 @@ def main() -> None:
     for index, verts in enumerate(posed):
         time = times[index]
         pts, depth = project(
-            verts, fit.cam_t, focal, args.width, args.height, principal, roll_degrees
+            verts, fit.cam_t, focal, args.width, args.height, principal, roll_degrees,
+            args.camera_yaw, yaw_pivot
         )
-        rgb, mask = raster.shade(camera_space(verts, fit.cam_t, roll_degrees), pts, depth,
-                                 args.width, args.height)
+        rgb, mask = raster.shade(
+            camera_space(verts, fit.cam_t, roll_degrees, args.camera_yaw, yaw_pivot),
+            pts, depth, args.width, args.height)
 
         write_image(pose_dir / f"frame_{index:04d}.png", rgb[..., ::-1])
 
@@ -449,6 +481,9 @@ def main() -> None:
             "subject_mask_source": subject_mask_source,
             "subject_mask_coverage": float(subject_mask.mean()),
             "preserved_root_motion_focal": preserved_focal,
+            "camera_yaw_degrees": float(args.camera_yaw),
+            "camera_yaw_pivot": None if yaw_pivot is None else [float(v) for v in yaw_pivot],
+            "camera_locked": bool(args.lock_camera),
             "camera_preset": {
                 "requested": args.camera_preset,
                 "vertical_fraction": vertical_fraction,
