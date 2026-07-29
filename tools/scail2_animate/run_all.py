@@ -60,6 +60,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--margin", type=float, default=0.06)
     parser.add_argument("--ease-frames", type=int, default=12)
     parser.add_argument("--root-motion", choices=("preserve", "in_place", "auto"), default="preserve")
+    parser.add_argument("--camera-yaw", type=float, default=0.0)
     parser.add_argument("--supersample", type=int, default=3)
     parser.add_argument("--bbox-threshold", type=float, default=0.8)
     parser.add_argument("--output-root", type=Path, default=RUN_ROOT)
@@ -170,6 +171,7 @@ def main() -> None:
         "root_motion": args.root_motion,
         "supersample": args.supersample,
         "bbox_threshold": args.bbox_threshold,
+        "camera_yaw": args.camera_yaw,
     }
     digest = run_identity(image_hash, fbx_hash, settings, identity, subject_mask_hash)
     prefix = safe_name(args.name or f"{image.stem}-{fbx.stem}")
@@ -252,6 +254,7 @@ def main() -> None:
         "--root-motion", args.root_motion,
         "--supersample", str(args.supersample),
         "--bbox-threshold", str(args.bbox_threshold),
+        "--camera-yaw", str(args.camera_yaw),
         "--jakkanna-version", version,
         "--jakkanna-release-identity", identity,
     ]

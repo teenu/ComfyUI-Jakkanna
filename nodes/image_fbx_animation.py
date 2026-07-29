@@ -264,6 +264,15 @@ class JakkannaImageFBXPrepare:
             },
             "optional": {
                 "camera_preset": (list(CAMERA_PRESETS), {"default": AUTO_CAMERA_PRESET}),
+                "camera_yaw": ("FLOAT", {
+                    "default": 0.0, "min": -180.0, "max": 180.0, "step": 5.0,
+                    "tooltip": "Degrees to orbit the viewpoint around the subject. 0 is the "
+                               "photograph's own angle and the only one frame-zero registration "
+                               "can be checked against; the framing and registered reference are "
+                               "shared with 0 so angles stay comparable. Away from 0 the "
+                               "generator has to invent the side of the person the photograph "
+                               "never showed.",
+                }),
                 "subject_mask": ("MASK",),
             }
         }
@@ -279,22 +288,27 @@ class JakkannaImageFBXPrepare:
     )
 
     @classmethod
-    def VALIDATE_INPUTS(cls, image, fbx_file, camera_preset=AUTO_CAMERA_PRESET, subject_mask=None):
+    def VALIDATE_INPUTS(cls, image, fbx_file, camera_preset=AUTO_CAMERA_PRESET,
+                        camera_yaw=0.0, subject_mask=None):
         try:
             _resolve_fbx(fbx_file)
             camera_preset_spec(camera_preset)
         except ValueError as error:
             return str(error)
+        if not -180.0 <= float(camera_yaw) <= 180.0:
+            return f"camera_yaw must lie between -180 and 180 degrees, got {camera_yaw}"
         return True
 
     @classmethod
-    def IS_CHANGED(cls, image, fbx_file, camera_preset=AUTO_CAMERA_PRESET, subject_mask=None):
+    def IS_CHANGED(cls, image, fbx_file, camera_preset=AUTO_CAMERA_PRESET,
+                   camera_yaw=0.0, subject_mask=None):
         try:
-            return f"{_file_sha256(_resolve_fbx(fbx_file))}:{camera_preset}"
+            return f"{_file_sha256(_resolve_fbx(fbx_file))}:{camera_preset}:{float(camera_yaw):g}"
         except (OSError, ValueError):
             return float("nan")
 
-    def prepare(self, image, fbx_file, camera_preset=AUTO_CAMERA_PRESET, subject_mask=None):
+    def prepare(self, image, fbx_file, camera_preset=AUTO_CAMERA_PRESET,
+                camera_yaw=0.0, subject_mask=None):
         if not torch.cuda.is_available():
             raise RuntimeError(
                 "Jakkanna image + FBX preparation requires an NVIDIA CUDA GPU"
@@ -326,6 +340,7 @@ class JakkannaImageFBXPrepare:
             "--timing", "auto",
             "--root-motion", "auto",
             "--camera-preset", camera_preset,
+            "--camera-yaw", str(float(camera_yaw)),
             "--skip-verify",
             "--result-file", str(result_path),
         ]

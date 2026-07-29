@@ -299,7 +299,11 @@ def main() -> None:
             )
             verts = rig.vertices(params, fit)
             posed_frames.append(verts)
-            cam = camera_space(verts, fit.cam_t, roll_degrees, args.camera_yaw, yaw_pivot)
+            # Frame from the registered view, not the yawed one. The reference
+            # photograph is reprojected through this same camera, so letting the
+            # yaw move it would hand each angle a different reference image and
+            # make the angles incomparable.
+            cam = camera_space(verts, fit.cam_t, roll_degrees)
             frame_rays.append(cam[:, :2] / np.maximum(cam[:, 2:3], 1e-4))
         return posed_frames, frame_rays
 
